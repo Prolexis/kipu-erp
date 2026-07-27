@@ -1,0 +1,56 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: kipu-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: kipu
+      POSTGRES_PASSWORD: kipu_secret
+      POSTGRES_DB: kipu_erp
+    ports:
+      - "5432:5432"
+    volumes:
+      - kipu_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kipu -d kipu_erp"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    container_name: kipu-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://kipu:kipu_secret@db:5432/kipu_erp?schema=public
+      JWT_SECRET: change_this_secret_in_production
+      PORT: 4000
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    command: sh -c "npx prisma generate && npx prisma db push --accept-data-loss && node prisma/seed.js && node src/index.js"
+
+  frontend:
+    build: ./frontend
+    container_name: kipu-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:4000
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+
+volumes:
+  kipu_pgdata:

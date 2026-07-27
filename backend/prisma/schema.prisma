@@ -1,0 +1,96 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  VENDEDOR
+}
+
+model User {
+  id        Int      @id @default(autoincrement())
+  name      String
+  email     String   @unique
+  password  String
+  role      Role     @default(VENDEDOR)
+  branchId  Int?
+  branch    Branch?  @relation(fields: [branchId], references: [id])
+  createdAt DateTime @default(now())
+  sales     Sale[]
+  auditLogs AuditLog[]
+}
+
+model Branch {
+  id        Int      @id @default(autoincrement())
+  name      String
+  address   String?
+  createdAt DateTime @default(now())
+  users     User[]
+  stocks    Stock[]
+  sales     Sale[]
+}
+
+model Category {
+  id       Int       @id @default(autoincrement())
+  name     String    @unique
+  products Product[]
+}
+
+model Product {
+  id         Int        @id @default(autoincrement())
+  name       String
+  sku        String     @unique
+  price      Decimal    @db.Decimal(10, 2)
+  categoryId Int?
+  category   Category?  @relation(fields: [categoryId], references: [id])
+  lowStockAt Int        @default(5)
+  createdAt  DateTime   @default(now())
+  stocks     Stock[]
+  saleItems  SaleItem[]
+}
+
+model Stock {
+  id        Int     @id @default(autoincrement())
+  productId Int
+  branchId  Int
+  quantity  Int     @default(0)
+  product   Product @relation(fields: [productId], references: [id])
+  branch    Branch  @relation(fields: [branchId], references: [id])
+
+  @@unique([productId, branchId])
+}
+
+model Sale {
+  id        Int        @id @default(autoincrement())
+  branchId  Int
+  userId    Int
+  total     Decimal    @db.Decimal(10, 2)
+  createdAt DateTime   @default(now())
+  branch    Branch     @relation(fields: [branchId], references: [id])
+  user      User       @relation(fields: [userId], references: [id])
+  items     SaleItem[]
+}
+
+model SaleItem {
+  id        Int     @id @default(autoincrement())
+  saleId    Int
+  productId Int
+  quantity  Int
+  unitPrice Decimal @db.Decimal(10, 2)
+  sale      Sale    @relation(fields: [saleId], references: [id])
+  product   Product @relation(fields: [productId], references: [id])
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  action    String
+  details   String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id])
+}
