@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
-import Sidebar from "../components/Sidebar";
+import dynamic from "next/dynamic";
+const Sidebar = dynamic(() => import("../components/Sidebar"), { ssr: false });
 import { apiFetch, getUser } from "../lib/api";
 
 export default function Branches() {
   const router = useRouter();
-  const user = getUser();
+  const [user, setUser] = useState(null);
   const [branches, setBranches] = useState([]);
   const [form, setForm] = useState({ name: "", address: "" });
   const [error, setError] = useState("");
@@ -24,21 +25,30 @@ export default function Branches() {
       router.replace("/login");
       return;
     }
-    if (user?.role !== "ADMIN") {
+    const currentUser = getUser();
+    setUser(currentUser);
+    if (currentUser?.role !== "ADMIN") {
       router.replace("/dashboard");
       return;
     }
     load();
   }, []);
 
+  const [planLimitError, setPlanLimitError] = useState(false);
+
   async function handleCreate(e) {
     e.preventDefault();
     setError("");
+    setPlanLimitError(false);
     try {
       await apiFetch("/api/branches", { method: "POST", body: JSON.stringify(form) });
       setForm({ name: "", address: "" });
       load();
     } catch (e) {
+      // Detect plan limit errors
+      if (e.message && e.message.includes("FREE")) {
+        setPlanLimitError(true);
+      }
       setError(e.message);
     }
   }
@@ -49,6 +59,19 @@ export default function Branches() {
       <main className="flex-1 p-8">
         <h1 className="font-display text-3xl text-hueso mb-1">Sucursales</h1>
         <p className="text-hueso/50 text-sm mb-8">Administra los puntos de venta de tu negocio</p>
+
+        {planLimitError && (
+          <div className="bg-oro/10 border border-oro/30 rounded-xl p-4 mb-6 flex items-start gap-3">
+            <span className="text-oro text-lg">⚠</span>
+            <div>
+              <p className="text-oro font-medium text-sm">Límite del plan FREE alcanzado</p>
+              <p className="text-hueso/60 text-xs mt-1">
+                Tu plan FREE permite máximo 2 sucursales. Actualiza a PRO para crear sucursales ilimitadas.
+              </p>
+            </div>
+          </div>
+        )}
+        {error && !planLimitError && <p className="text-alerta mb-4">{error}</p>}
 
         <form onSubmit={handleCreate} className="bg-telar border border-oro/20 rounded-xl p-6 mb-8 flex gap-4 items-end flex-wrap">
           <div className="flex-1 min-w-[200px]">

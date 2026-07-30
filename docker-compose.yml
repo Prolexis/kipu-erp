@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   db:
     image: postgres:16-alpine
@@ -10,11 +8,23 @@ services:
       POSTGRES_PASSWORD: kipu_secret
       POSTGRES_DB: kipu_erp
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - kipu_pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U kipu -d kipu_erp"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: kipu-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -26,16 +36,40 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       DATABASE_URL: postgresql://kipu:kipu_secret@db:5432/kipu_erp?schema=public
       JWT_SECRET: change_this_secret_in_production
       PORT: 4000
+      REDIS_URL: redis://redis:6379
     ports:
       - "4000:4000"
     volumes:
       - ./backend:/app
       - /app/node_modules
     command: sh -c "npx prisma generate && npx prisma db push --accept-data-loss && node prisma/seed.js && node src/index.js"
+
+  worker:
+    build: ./backend
+    container_name: kipu-worker
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql://kipu:kipu_secret@db:5432/kipu_erp?schema=public
+      JWT_SECRET: change_this_secret_in_production
+      REDIS_URL: redis://redis:6379
+      BACKEND_INTERNAL_URL: http://backend:4000
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    command: sh -c "sleep 8 && node src/workers/ventaWorker.js"
 
   frontend:
     build: ./frontend
@@ -46,7 +80,7 @@ services:
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:4000
     ports:
-      - "3000:3000"
+      - "3001:3000"
     volumes:
       - ./frontend:/app
       - /app/node_modules

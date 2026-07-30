@@ -1,32 +1,27 @@
-require("dotenv").config();
-const express = require("express");
-const cors = require("cors");
+/**
+ * Servidor Express principal — Kipu ERP
+ */
 
-const authRoutes = require("./routes/auth");
-const productRoutes = require("./routes/products");
-const salesRoutes = require("./routes/sales");
-const dashboardRoutes = require("./routes/dashboard");
-const metaRoutes = require("./routes/meta");
+const http = require("http");
+const app = require("./app");
+const socketLib = require("./lib/socket");
 
-const app = express();
+const server = http.createServer(app);
 
-app.use(cors());
-app.use(express.json());
-
-app.get("/health", (req, res) => res.json({ status: "ok", service: "kipu-erp-backend" }));
-
-app.use("/api/auth", authRoutes);
-app.use("/api/products", productRoutes);
-app.use("/api/sales", salesRoutes);
-app.use("/api/dashboard", dashboardRoutes);
-app.use("/api", metaRoutes);
-
-app.use((err, req, res, next) => {
-  console.error(err);
-  res.status(500).json({ error: "Error interno del servidor" });
+// ── Socket.io ─────────────────────────────────────────────────────────────────
+const io = socketLib.init(server);
+io.on("connection", (socket) => {
+  socket.on("worker:venta_procesada", (data) => {
+    console.log(`[Socket.io] Rebroadcasting venta_procesada — Venta #${data.saleId}`);
+    io.emit("venta:registrada", { saleId: data.saleId, total: data.total });
+    if (data.lowStockAlerts?.length > 0) {
+      io.emit("stock:alerta", data.lowStockAlerts);
+    }
+  });
 });
 
 const PORT = process.env.PORT || 4000;
-app.listen(PORT, () => {
-  console.log(`kipu-erp backend corriendo en puerto ${PORT}`);
+server.listen(PORT, () => {
+  console.log(`kipu-erp backend en puerto ${PORT}`);
+  console.log(`📚 API Docs: http://localhost:${PORT}/api/docs`);
 });

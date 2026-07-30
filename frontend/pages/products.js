@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
-import Sidebar from "../components/Sidebar";
+import dynamic from "next/dynamic";
+const Sidebar = dynamic(() => import("../components/Sidebar"), { ssr: false });
 import { apiFetch, getUser } from "../lib/api";
 
 export default function Products() {
   const router = useRouter();
-  const user = getUser();
+  const [user, setUser] = useState(null);
   const [products, setProducts] = useState([]);
   const [branches, setBranches] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -34,6 +35,7 @@ export default function Products() {
       router.replace("/login");
       return;
     }
+    setUser(getUser());
     loadAll();
   }, []);
 

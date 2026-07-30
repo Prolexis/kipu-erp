@@ -5,7 +5,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 
 export default function Login() {
   const router = useRouter();
-  const [email, setEmail] = useState("admin@kipu.pe");
+  const [email, setEmail] = useState("admin@alpha.pe");
   const [password, setPassword] = useState("admin123");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -73,11 +73,20 @@ export default function Login() {
             {loading ? "Ingresando..." : "Ingresar"}
           </button>
 
-          <div className="text-xs text-hueso/40 pt-2 border-t border-oro/10 mt-4">
-            <p>Demo admin: admin@kipu.pe / admin123</p>
-            <p>Demo vendedor: vendedor@kipu.pe / vendedor123</p>
+          <div className="text-xs text-hueso/40 pt-2 border-t border-oro/10 mt-4 space-y-1">
+            <p className="text-hueso/60 font-medium mb-1">Cuentas de prueba:</p>
+            <p>🏢 Empresa Alpha (FREE): admin@alpha.pe</p>
+            <p>🏢 Empresa Beta (PRO): admin@beta.pe</p>
+            <p className="text-hueso/30">Contraseña: admin123</p>
           </div>
         </form>
+
+        <p className="text-center text-hueso/40 text-sm mt-4">
+          ¿Empresa nueva?{" "}
+          <a href="/register" className="text-oro hover:text-oro/80 transition-colors">
+            Regístrate gratis
+          </a>
+        </p>
       </div>
     </div>
   );

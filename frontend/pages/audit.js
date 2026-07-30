@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
-import Sidebar from "../components/Sidebar";
+import dynamic from "next/dynamic";
+const Sidebar = dynamic(() => import("../components/Sidebar"), { ssr: false });
 import { apiFetch, getUser } from "../lib/api";
 
 export default function Audit() {
   const router = useRouter();
-  const user = getUser();
+  const [user, setUser] = useState(null);
   const [logs, setLogs] = useState([]);
   const [error, setError] = useState("");
 
@@ -15,7 +16,9 @@ export default function Audit() {
       router.replace("/login");
       return;
     }
-    if (user?.role !== "ADMIN") {
+    const currentUser = getUser();
+    setUser(currentUser);
+    if (currentUser?.role !== "ADMIN") {
       router.replace("/dashboard");
       return;
     }

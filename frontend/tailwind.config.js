@@ -10,6 +10,7 @@ module.exports = {
         oro: "#C9A227",
         chakana: "#2E6F6E",
         alerta: "#B4453C",
+        verde: "#2E8B57",
       },
       fontFamily: {
         display: ["'Spectral'", "serif"],

@@ -1,9 +1,16 @@
+/**
+ * Rutas de productos — Fase 4 Multi-tenant
+ * Usa req.prisma (tenant-scoped) en lugar del prisma global.
+ * SKU único por tenant, no globalmente.
+ */
+
 const express = require("express");
 const { z } = require("zod");
-const prisma = require("../prisma");
 const { requireAuth, requireRole } = require("../middleware/auth");
+const { tenantScope } = require("../middleware/tenantScope");
 
 const router = express.Router();
+router.use(requireAuth, tenantScope);
 
 const productSchema = z.object({
   name: z.string().min(2),
@@ -15,21 +22,68 @@ const productSchema = z.object({
   branchId: z.number().int(),
 });
 
-router.use(requireAuth);
-
-// Listar productos con su stock por sucursal.
-// Un VENDEDOR solo ve el stock de su propia sucursal; ADMIN ve todas.
+/**
+ * @openapi
+ * /api/products:
+ *   get:
+ *     summary: Lista todos los productos del tenant con su stock
+ *     tags: [Productos]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Lista de productos con stock por sucursal
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: array
+ *               items:
+ *                 $ref: '#/components/schemas/Product'
+ *       401:
+ *         $ref: '#/components/responses/Unauthorized'
+ */
 router.get("/", async (req, res) => {
   const stocksFilter =
     req.user.role === "ADMIN" ? {} : { where: { branchId: req.user.branchId } };
 
-  const products = await prisma.product.findMany({
+  const products = await req.prisma.product.findMany({
     include: { category: true, stocks: { ...stocksFilter, include: { branch: true } } },
     orderBy: { id: "desc" },
   });
   res.json(products);
 });
 
+/**
+ * @openapi
+ * /api/products:
+ *   post:
+ *     summary: Crea un nuevo producto (solo ADMIN)
+ *     tags: [Productos]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/CreateProductRequest'
+ *     responses:
+ *       201:
+ *         description: Producto creado
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Product'
+ *       409:
+ *         description: SKU ya existe en el tenant
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
+ *       401:
+ *         $ref: '#/components/responses/Unauthorized'
+ *       403:
+ *         $ref: '#/components/responses/Forbidden'
+ */
 // Crear producto (solo admin)
 router.post("/", requireRole("ADMIN"), async (req, res) => {
   const parsed = productSchema.safeParse(req.body);
@@ -38,12 +92,13 @@ router.post("/", requireRole("ADMIN"), async (req, res) => {
   }
   const { name, sku, price, categoryId, lowStockAt, initialQuantity, branchId } = parsed.data;
 
-  const existing = await prisma.product.findUnique({ where: { sku } });
+  // SKU único por tenant
+  const existing = await req.prisma.product.findFirst({ where: { sku } });
   if (existing) {
-    return res.status(409).json({ error: "Ya existe un producto con ese SKU" });
+    return res.status(409).json({ error: "Ya existe un producto con ese SKU en tu empresa" });
   }
 
-  const product = await prisma.product.create({
+  const product = await req.prisma.product.create({
     data: {
       name,
       sku,
@@ -51,13 +106,13 @@ router.post("/", requireRole("ADMIN"), async (req, res) => {
       categoryId: categoryId || null,
       lowStockAt: lowStockAt ?? 5,
       stocks: {
-        create: [{ branchId, quantity: initialQuantity ?? 0 }],
+        create: [{ branchId, quantity: initialQuantity ?? 0, tenantId: req.user.tenantId }],
       },
     },
     include: { stocks: true },
   });
 
-  await prisma.auditLog.create({
+  await req.prisma.auditLog.create({
     data: {
       userId: req.user.id,
       action: "CREAR_PRODUCTO",
@@ -68,17 +123,60 @@ router.post("/", requireRole("ADMIN"), async (req, res) => {
   res.status(201).json(product);
 });
 
+/**
+ * @openapi
+ * /api/products/{id}:
+ *   put:
+ *     summary: Edita un producto (solo ADMIN)
+ *     tags: [Productos]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer }
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name: { type: string }
+ *               price: { type: number }
+ *               categoryId: { type: integer, nullable: true }
+ *               lowStockAt: { type: integer }
+ *     responses:
+ *       200:
+ *         description: Producto actualizado
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Product' }
+ *   delete:
+ *     summary: Elimina un producto y su stock (solo ADMIN)
+ *     tags: [Productos]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer }
+ *     responses:
+ *       204:
+ *         description: Producto eliminado
+ */
 // Editar producto (solo admin)
 router.put("/:id", requireRole("ADMIN"), async (req, res) => {
   const id = Number(req.params.id);
   const { name, price, categoryId, lowStockAt } = req.body;
 
-  const product = await prisma.product.update({
+  const product = await req.prisma.product.update({
     where: { id },
     data: { name, price, categoryId, lowStockAt },
   });
 
-  await prisma.auditLog.create({
+  await req.prisma.auditLog.create({
     data: {
       userId: req.user.id,
       action: "EDITAR_PRODUCTO",
@@ -92,10 +190,10 @@ router.put("/:id", requireRole("ADMIN"), async (req, res) => {
 // Eliminar producto (solo admin)
 router.delete("/:id", requireRole("ADMIN"), async (req, res) => {
   const id = Number(req.params.id);
-  await prisma.stock.deleteMany({ where: { productId: id } });
-  await prisma.product.delete({ where: { id } });
+  await req.prisma.stock.deleteMany({ where: { productId: id } });
+  await req.prisma.product.delete({ where: { id } });
 
-  await prisma.auditLog.create({
+  await req.prisma.auditLog.create({
     data: {
       userId: req.user.id,
       action: "ELIMINAR_PRODUCTO",
@@ -106,6 +204,46 @@ router.delete("/:id", requireRole("ADMIN"), async (req, res) => {
   res.status(204).send();
 });
 
+/**
+ * @openapi
+ * /api/products/{id}/transfer:
+ *   post:
+ *     summary: Transfiere stock entre sucursales (solo ADMIN)
+ *     tags: [Productos]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer }
+ *         description: ID del producto
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [fromBranchId, toBranchId, quantity]
+ *             properties:
+ *               fromBranchId: { type: integer, example: 1 }
+ *               toBranchId: { type: integer, example: 2 }
+ *               quantity: { type: integer, minimum: 1, example: 5 }
+ *     responses:
+ *       200:
+ *         description: Transferencia exitosa
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 ok: { type: boolean }
+ *       400:
+ *         description: Stock insuficiente
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
+ */
 // Transferir stock entre sucursales (solo admin)
 router.post("/:id/transfer", requireRole("ADMIN"), async (req, res) => {
   const productId = Number(req.params.id);
@@ -115,27 +253,32 @@ router.post("/:id/transfer", requireRole("ADMIN"), async (req, res) => {
     return res.status(400).json({ error: "Datos de transferencia inválidos" });
   }
 
-  const fromStock = await prisma.stock.findUnique({
-    where: { productId_branchId: { productId, branchId: fromBranchId } },
+  const fromStock = await req.prisma.stock.findFirst({
+    where: { productId, branchId: fromBranchId },
   });
 
   if (!fromStock || fromStock.quantity < quantity) {
     return res.status(400).json({ error: "Stock insuficiente en la sucursal de origen" });
   }
 
-  await prisma.$transaction([
-    prisma.stock.update({
-      where: { productId_branchId: { productId, branchId: fromBranchId } },
+  const tenantId = req.user.tenantId;
+
+  // Usar prisma base para transacción (el tenant filtering es por req.prisma wrapper,
+  // pero $transaction con array no pasa por el extend — usamos updateMany/upsert explícitos)
+  const prismaBase = require("../prisma");
+  await prismaBase.$transaction([
+    prismaBase.stock.updateMany({
+      where: { productId, branchId: fromBranchId, tenantId },
       data: { quantity: { decrement: quantity } },
     }),
-    prisma.stock.upsert({
-      where: { productId_branchId: { productId, branchId: toBranchId } },
+    prismaBase.stock.upsert({
+      where: { productId_branchId_tenantId: { productId, branchId: toBranchId, tenantId } },
       update: { quantity: { increment: quantity } },
-      create: { productId, branchId: toBranchId, quantity },
+      create: { productId, branchId: toBranchId, tenantId, quantity },
     }),
   ]);
 
-  await prisma.auditLog.create({
+  await req.prisma.auditLog.create({
     data: {
       userId: req.user.id,
       action: "TRANSFERENCIA_STOCK",

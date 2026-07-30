@@ -7,13 +7,42 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
 enum Role {
   ADMIN
   VENDEDOR
 }
 
+enum Plan {
+  FREE
+  PRO
+}
+
+// ─── Multi-tenant ─────────────────────────────────────────────────────────────
+
+model Tenant {
+  id        Int       @id @default(autoincrement())
+  name      String
+  slug      String    @unique
+  plan      Plan      @default(FREE)
+  createdAt DateTime  @default(now())
+
+  users      User[]
+  branches   Branch[]
+  products   Product[]
+  categories Category[]
+  sales      Sale[]
+  stocks     Stock[]
+  auditLogs  AuditLog[]
+}
+
+// ─── Core models ──────────────────────────────────────────────────────────────
+
 model User {
   id        Int      @id @default(autoincrement())
+  tenantId  Int
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
   name      String
   email     String   @unique
   password  String
@@ -27,6 +56,8 @@ model User {
 
 model Branch {
   id        Int      @id @default(autoincrement())
+  tenantId  Int
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
   name      String
   address   String?
   createdAt DateTime @default(now())
@@ -37,14 +68,18 @@ model Branch {
 
 model Category {
   id       Int       @id @default(autoincrement())
-  name     String    @unique
+  tenantId Int
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  name     String
   products Product[]
 }
 
 model Product {
   id         Int        @id @default(autoincrement())
+  tenantId   Int
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
   name       String
-  sku        String     @unique
+  sku        String
   price      Decimal    @db.Decimal(10, 2)
   categoryId Int?
   category   Category?  @relation(fields: [categoryId], references: [id])
@@ -52,21 +87,27 @@ model Product {
   createdAt  DateTime   @default(now())
   stocks     Stock[]
   saleItems  SaleItem[]
+
+  @@unique([sku, tenantId])
 }
 
 model Stock {
   id        Int     @id @default(autoincrement())
+  tenantId  Int
+  tenant    Tenant  @relation(fields: [tenantId], references: [id])
   productId Int
   branchId  Int
   quantity  Int     @default(0)
   product   Product @relation(fields: [productId], references: [id])
   branch    Branch  @relation(fields: [branchId], references: [id])
 
-  @@unique([productId, branchId])
+  @@unique([productId, branchId, tenantId])
 }
 
 model Sale {
   id        Int        @id @default(autoincrement())
+  tenantId  Int
+  tenant    Tenant     @relation(fields: [tenantId], references: [id])
   branchId  Int
   userId    Int
   total     Decimal    @db.Decimal(10, 2)
@@ -88,6 +129,8 @@ model SaleItem {
 
 model AuditLog {
   id        Int      @id @default(autoincrement())
+  tenantId  Int
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
   userId    Int
   action    String
   details   String

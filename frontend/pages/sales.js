@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
-import Sidebar from "../components/Sidebar";
+import dynamic from "next/dynamic";
+const Sidebar = dynamic(() => import("../components/Sidebar"), { ssr: false });
 import { apiFetch, getUser } from "../lib/api";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 
 export default function Sales() {
   const router = useRouter();
-  const user = getUser();
+  const [user, setUser] = useState(null);
   const [products, setProducts] = useState([]);
   const [branches, setBranches] = useState([]);
   const [sales, setSales] = useState([]);
@@ -14,7 +17,7 @@ export default function Sales() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  async function loadAll() {
+  async function loadAll(currentUser) {
     try {
       const [p, b, s] = await Promise.all([
         apiFetch("/api/products"),
@@ -24,7 +27,8 @@ export default function Sales() {
       setProducts(p);
       setBranches(b);
       setSales(s);
-      if (user?.branchId) setBranchId(String(user.branchId));
+      const activeUser = currentUser || user;
+      if (activeUser?.branchId) setBranchId(String(activeUser.branchId));
     } catch (e) {
       setError(e.message);
     }
@@ -36,7 +40,9 @@ export default function Sales() {
       router.replace("/login");
       return;
     }
-    loadAll();
+    const currentUser = getUser();
+    setUser(currentUser);
+    loadAll(currentUser);
   }, []);
 
   function addToCart(productId) {
@@ -78,9 +84,43 @@ export default function Sales() {
       });
       setSuccess("Venta registrada correctamente");
       setCart([]);
-      loadAll();
+      loadAll(user);
     } catch (e) {
       setError(e.message);
+    }
+  }
+
+  async function downloadXml(saleId, tipo) {
+    const token = localStorage.getItem("kipu_token");
+    try {
+      const res = await fetch(`${API_URL}/api/comprobantes/${saleId}?tipo=${tipo}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) { alert("Error al generar comprobante XML"); return; }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `comprobante-${saleId}-${tipo}.xml`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      alert("No se pudo conectar con el servidor");
+    }
+  }
+
+  async function downloadPdf(saleId, tipo) {
+    const token = localStorage.getItem("kipu_token");
+    try {
+      const res = await fetch(`${API_URL}/api/comprobantes/${saleId}/pdf?tipo=${tipo}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) { alert("Error al generar PDF del comprobante"); return; }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank");
+    } catch {
+      alert("No se pudo conectar con el servidor");
     }
   }
 
@@ -98,7 +138,8 @@ export default function Sales() {
               <select
                 value={branchId}
                 onChange={(e) => setBranchId(e.target.value)}
-                className="bg-noche border border-oro/20 rounded-md px-3 py-1.5 text-sm text-hueso"
+                disabled={user?.role !== "ADMIN"}
+                className="bg-noche border border-oro/20 rounded-md px-3 py-1.5 text-sm text-hueso disabled:opacity-50"
               >
                 <option value="">Sucursal...</option>
                 {branches.map((b) => (
@@ -165,6 +206,7 @@ export default function Sales() {
                 <th className="pb-2">Vendedor</th>
                 <th className="pb-2">Total</th>
                 <th className="pb-2">Fecha</th>
+                <th className="pb-2">Comprobante</th>
               </tr>
             </thead>
             <tbody>
@@ -175,10 +217,46 @@ export default function Sales() {
                   <td className="py-2 text-hueso/70">{s.user?.name}</td>
                   <td className="py-2 text-oro">S/ {Number(s.total).toFixed(2)}</td>
                   <td className="py-2 text-hueso/40">{new Date(s.createdAt).toLocaleString("es-PE")}</td>
+                  <td className="py-2">
+                    <div className="flex gap-1 flex-wrap">
+                      <button
+                        id={`xml-boleta-${s.id}`}
+                        onClick={() => downloadXml(s.id, "boleta")}
+                        title="Descargar Boleta UBL 2.1 (XML)"
+                        className="text-xs bg-oro/10 text-oro border border-oro/20 rounded px-2 py-1 hover:bg-oro/20 transition-colors"
+                      >
+                        Boleta XML
+                      </button>
+                      <button
+                        id={`pdf-boleta-${s.id}`}
+                        onClick={() => downloadPdf(s.id, "boleta")}
+                        title="Ver/Imprimir Boleta (PDF)"
+                        className="text-xs bg-chakana/20 text-chakana border border-chakana/30 rounded px-2 py-1 hover:bg-chakana/30 transition-colors"
+                      >
+                        Boleta PDF 📄
+                      </button>
+                      <button
+                        id={`xml-factura-${s.id}`}
+                        onClick={() => downloadXml(s.id, "factura")}
+                        title="Descargar Factura UBL 2.1 (XML)"
+                        className="text-xs bg-white/5 text-hueso/60 border border-oro/10 rounded px-2 py-1 hover:bg-white/10 transition-colors"
+                      >
+                        Factura XML
+                      </button>
+                      <button
+                        id={`pdf-factura-${s.id}`}
+                        onClick={() => downloadPdf(s.id, "factura")}
+                        title="Ver/Imprimir Factura (PDF)"
+                        className="text-xs bg-oro/20 text-oro border border-oro/30 rounded px-2 py-1 hover:bg-oro/30 transition-colors"
+                      >
+                        Factura PDF 📄
+                      </button>
+                    </div>
+                  </td>
                 </tr>
               ))}
               {sales.length === 0 && (
-                <tr><td colSpan={5} className="py-6 text-center text-hueso/40">Aún no hay ventas.</td></tr>
+                <tr><td colSpan={6} className="py-6 text-center text-hueso/40">Aún no hay ventas.</td></tr>
               )}
             </tbody>
           </table>
